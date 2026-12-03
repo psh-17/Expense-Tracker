@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # Personal & Family Expense Tracker
 
 A modern, offline-first Windows desktop financial management application built with **Python**, **PySide6 (Qt)**, **SQLite**, **Matplotlib**, **OpenPyXL**, and **ReportLab**.
@@ -123,4 +122,4 @@ The standalone executable will be generated at:
 =======
 # Expense-Tracker
 Personal &amp; Family Expense Tracker for Windows: dynamic running-balance ledger, Account &amp; Cash Wallet tracking, Excel/CSV bank statement import, charts, backups, and standalone .exe packaging.
->>>>>>> 096220a65740fb0506534f184ed00a9465052569
+
