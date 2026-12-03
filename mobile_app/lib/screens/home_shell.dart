@@ -3,13 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import '../config/app_constants.dart';
 import '../services/ledger_service.dart';
 import '../services/sync_export_service.dart';
+import 'analytics_screen.dart';
 import 'cash_wallet_screen.dart';
 import 'dashboard_screen.dart';
 import 'sync_settings_screen.dart';
 import 'transaction_form_sheet.dart';
 import 'transactions_screen.dart';
 
-/// Root navigation shell hosting the 4 core mobile views and quick Add FAB.
+/// Root navigation shell with 5 tabs: Home, History, Cash, Analytics, More.
 class HomeShell extends StatefulWidget {
   const HomeShell({
     super.key,
@@ -29,12 +30,13 @@ class _HomeShellState extends State<HomeShell> {
 
   static const _titles = [
     'Expense Tracker',
-    'Transactions Ledger',
+    'History',
     'Cash Wallet',
-    'Sync & Settings',
+    'Analytics',
+    'More & Backup',
   ];
 
-  Future<void> _openAddTransaction() async {
+  Future<void> _openQuickAdd() async {
     final defaultSource = _selectedIndex == 2
         ? AppConstants.sourceCash
         : AppConstants.sourceAccount;
@@ -47,82 +49,104 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final screens = [
-      DashboardScreen(
-        ledgerService: widget.ledgerService,
-        onViewAllTransactions: () => setState(() => _selectedIndex = 1),
-        onOpenCashWallet: () => setState(() => _selectedIndex = 2),
-      ),
-      TransactionsScreen(ledgerService: widget.ledgerService),
-      CashWalletScreen(ledgerService: widget.ledgerService),
-      SyncSettingsScreen(
-        ledgerService: widget.ledgerService,
-        syncService: widget.syncService,
-      ),
-    ];
+    return ListenableBuilder(
+      listenable: widget.ledgerService,
+      builder: (context, _) {
+        final screens = [
+          DashboardScreen(
+            key: const ValueKey('tab_home'),
+            ledgerService: widget.ledgerService,
+            onViewAllTransactions: () => setState(() => _selectedIndex = 1),
+            onOpenCashWallet: () => setState(() => _selectedIndex = 2),
+          ),
+          TransactionsScreen(
+            key: const ValueKey('tab_history'),
+            ledgerService: widget.ledgerService,
+          ),
+          CashWalletScreen(
+            key: const ValueKey('tab_cash'),
+            ledgerService: widget.ledgerService,
+          ),
+          AnalyticsScreen(
+            key: const ValueKey('tab_analytics'),
+            ledgerService: widget.ledgerService,
+          ),
+          SyncSettingsScreen(
+            key: const ValueKey('tab_more'),
+            ledgerService: widget.ledgerService,
+            syncService: widget.syncService,
+          ),
+        ];
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: Padding(
-          padding: const EdgeInsets.all(10),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Image.asset(
-              'assets/icon.png',
-              errorBuilder: (_, _, _) => const Icon(Icons.account_balance_wallet),
+        return Scaffold(
+          appBar: AppBar(
+            leading: Padding(
+              padding: const EdgeInsets.all(10),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.asset(
+                  'assets/icon.png',
+                  errorBuilder: (_, _, _) => const Icon(Icons.account_balance_wallet),
+                ),
+              ),
             ),
+            title: Text(_titles[_selectedIndex]),
+            actions: [
+              IconButton(
+                onPressed: widget.ledgerService.toggleTheme,
+                icon: Icon(
+                  widget.ledgerService.settings.isDarkTheme
+                      ? Icons.light_mode_outlined
+                      : Icons.dark_mode_outlined,
+                ),
+                tooltip: 'Toggle theme',
+              ),
+            ],
           ),
-        ),
-        title: Text(_titles[_selectedIndex]),
-        actions: [
-          IconButton(
-            onPressed: widget.ledgerService.toggleTheme,
-            icon: Icon(
-              widget.ledgerService.settings.isDarkTheme
-                  ? Icons.light_mode_outlined
-                  : Icons.dark_mode_outlined,
-            ),
-            tooltip: 'Toggle Light / Dark theme',
+          body: IndexedStack(
+            index: _selectedIndex,
+            children: screens,
           ),
-        ],
-      ),
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: screens,
-      ),
-      floatingActionButton: _selectedIndex == 3
-          ? null
-          : FloatingActionButton.extended(
-              onPressed: _openAddTransaction,
-              icon: const Icon(Icons.add),
-              label: Text(_selectedIndex == 2 ? 'Add Cash' : 'Add Entry'),
-            ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex,
-        onDestinationSelected: (idx) => setState(() => _selectedIndex = idx),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard),
-            label: 'Dashboard',
+          floatingActionButton: _selectedIndex == 1
+              ? FloatingActionButton(
+                  onPressed: _openQuickAdd,
+                  tooltip: 'Add entry',
+                  child: const Icon(Icons.add),
+                )
+              : null,
+          bottomNavigationBar: NavigationBar(
+            selectedIndex: _selectedIndex,
+            onDestinationSelected: (idx) => setState(() => _selectedIndex = idx),
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.home_outlined),
+                selectedIcon: Icon(Icons.home),
+                label: 'Home',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.receipt_long_outlined),
+                selectedIcon: Icon(Icons.receipt_long),
+                label: 'History',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.payments_outlined),
+                selectedIcon: Icon(Icons.payments),
+                label: 'Cash',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.pie_chart_outline),
+                selectedIcon: Icon(Icons.pie_chart),
+                label: 'Analytics',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.tune_outlined),
+                selectedIcon: Icon(Icons.tune),
+                label: 'More',
+              ),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long),
-            label: 'Ledger',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.payments_outlined),
-            selectedIcon: Icon(Icons.payments),
-            label: 'Cash',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.sync_outlined),
-            selectedIcon: Icon(Icons.sync),
-            label: 'Sync',
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

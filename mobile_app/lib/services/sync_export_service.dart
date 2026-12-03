@@ -1,14 +1,12 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:csv/csv.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../config/app_constants.dart';
 import '../models/transaction_item.dart';
 import '../utils/formatters.dart';
 import 'ledger_service.dart';
+import 'sync_export_helper.dart';
 
 /// Handles desktop-compatible `.db`, `.json`, and `.csv` export and import/restore.
 class SyncExportService {
@@ -16,22 +14,16 @@ class SyncExportService {
 
   final LedgerService ledgerService;
 
-  Future<Directory> _getExportDir() async {
-    final tempDir = await getTemporaryDirectory();
-    final exportDir = Directory(p.join(tempDir.path, 'expense_tracker_exports'));
-    if (!await exportDir.exists()) {
-      await exportDir.create(recursive: true);
-    }
-    return exportDir;
-  }
+  bool get supportsSqliteBackup => ledgerService.db.supportsSqliteBackup;
 
-  /// Creates a clean checkpointed copy of the SQLite `.db` file ready for desktop restore.
-  Future<File> createDatabaseBackupFile() async {
-    final dir = await _getExportDir();
+  /// Creates and shares a clean checkpointed copy of the SQLite `.db` file (Mobile only).
+  Future<String> exportAndShareDatabaseBackup() async {
     final stamp = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
-    final dest = p.join(dir.path, 'expense_tracker_backup_$stamp.db');
+    final filename = 'expense_tracker_backup_$stamp.db';
+    final dest = await createTempExportFilePath(filename);
     await ledgerService.db.exportDatabaseToFile(dest);
-    return File(dest);
+    await shareExportFilePath(dest, 'Expense Tracker SQLite backup (.db)');
+    return filename;
   }
 
   /// Restores the active database from a `.db` file (e.g., exported from Windows Desktop).
@@ -56,13 +48,17 @@ class SyncExportService {
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
 
-  Future<File> createJsonExportFile() async {
-    final dir = await _getExportDir();
+  Future<String> exportAndShareJson() async {
     final stamp = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
-    final file = File(p.join(dir.path, 'expense_tracker_sync_$stamp.json'));
+    final filename = 'expense_tracker_sync_$stamp.json';
     final content = await buildJsonExportPayload();
-    await file.writeAsString(content, encoding: utf8);
-    return file;
+    await shareExportTextFile(
+      filename: filename,
+      content: content,
+      mimeType: 'application/json',
+      shareText: 'Expense Tracker JSON sync file',
+    );
+    return filename;
   }
 
   /// Imports transactions & settings from a JSON payload string.
@@ -171,12 +167,16 @@ class SyncExportService {
     return '\uFEFF${csv.encode(rows)}';
   }
 
-  Future<File> createCsvExportFile({String source = 'All'}) async {
-    final dir = await _getExportDir();
+  Future<String> exportAndShareCsv({String source = 'All'}) async {
     final stamp = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
-    final file = File(p.join(dir.path, 'expense_tracker_${source.toLowerCase()}_$stamp.csv'));
-    await file.writeAsString(buildCsvContent(source: source), encoding: utf8);
-    return file;
+    final filename = 'expense_tracker_${source.toLowerCase()}_$stamp.csv';
+    await shareExportTextFile(
+      filename: filename,
+      content: buildCsvContent(source: source),
+      mimeType: 'text/csv;charset=utf-8',
+      shareText: 'Expense Tracker CSV ledger',
+    );
+    return filename;
   }
 
   /// Imports transactions from a CSV string (supports Desktop-exported CSVs and mobile CSVs).

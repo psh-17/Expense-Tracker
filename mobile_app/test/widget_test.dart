@@ -107,7 +107,8 @@ class _FakeDatabaseHelper extends DatabaseHelper {
 }
 
 void main() {
-  testWidgets('Mobile app renders core tabs, adds transaction, and toggles theme', (tester) async {
+  testWidgets('Simplified mobile app renders Home, adds expense, navigates tabs, and toggles theme',
+      (tester) async {
     final dbHelper = _FakeDatabaseHelper();
     final ledger = LedgerService(dbHelper);
     await ledger.initialize();
@@ -121,22 +122,24 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Dashboard displays starting Account balance (₹10,580.00)
-    expect(find.text('ACCOUNT NET BALANCE'), findsOneWidget);
+    // Home displays starting Total Balance (₹10,580.00) and 1-tap buttons
+    expect(find.text('TOTAL BALANCE'), findsOneWidget);
     expect(find.text('₹10,580.00'), findsAtLeastNWidgets(1));
+    expect(find.text('Add Expense'), findsOneWidget);
+    expect(find.text('Add Income'), findsOneWidget);
 
-    // Open Add Entry form and create a ₹580 Debit transaction
-    await tester.tap(find.text('Add Entry'));
+    // Tap Add Expense and save a ₹580 expense with just Amount + Purpose
+    await tester.tap(find.text('Add Expense'));
     await tester.pumpAndSettle();
-    expect(find.text('Add Transaction'), findsOneWidget);
+    expect(find.text('New Expense'), findsOneWidget);
 
     await tester.enterText(find.widgetWithText(TextFormField, 'Amount'), '580');
     await tester.enterText(
-      find.widgetWithText(TextFormField, 'Purpose / Description'),
+      find.widgetWithText(TextFormField, 'What is this for?'),
       'Coffee & Snacks',
     );
-    await tester.ensureVisible(find.text('Save Transaction'));
-    await tester.tap(find.text('Save Transaction'));
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
     expect(ledger.accountBalance, 10000.0);
@@ -147,30 +150,103 @@ void main() {
     );
     expect(find.text('Coffee & Snacks'), findsAtLeastNWidgets(1));
 
-    // Switch to Ledger, Cash, and Sync tabs
-    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Ledger')));
+    // Tap existing transaction to modify it (Edit Entry flow)
+    await tester.tap(find.text('Coffee & Snacks').first);
     await tester.pumpAndSettle();
-    expect(find.text('Transactions Ledger'), findsOneWidget);
-    expect(find.text('Coffee & Snacks'), findsAtLeastNWidgets(1));
+    expect(find.text('Edit Entry'), findsOneWidget);
 
+    await tester.enterText(find.widgetWithText(TextFormField, 'Amount'), '750');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'What is this for?'),
+      'Coffee & Lunch',
+    );
+    await tester.ensureVisible(find.text('Save Changes'));
+    await tester.tap(find.text('Save Changes'));
+    await tester.pumpAndSettle();
+
+    expect(ledger.accountBalance, 9830.0);
+    expect(find.text('Coffee & Lunch'), findsAtLeastNWidgets(1));
+
+    // Switch to History, verify Monthly and Filter by Date chips work
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('History')));
+    await tester.pumpAndSettle();
+    expect(find.text('Coffee & Lunch'), findsAtLeastNWidgets(1));
+
+    await tester.tap(find.text('Monthly'));
+    await tester.pumpAndSettle();
+    expect(find.text('Coffee & Lunch'), findsAtLeastNWidgets(1));
+
+    await tester.tap(find.text('Filter by Date'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pick a Single Date'), findsOneWidget);
+    await tester.tap(find.text('Today'));
+    await tester.pumpAndSettle();
+    expect(find.text('Coffee & Lunch'), findsAtLeastNWidgets(1));
+
+    // Switch to Cash, Analytics, and More tabs
     await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Cash')));
     await tester.pumpAndSettle();
     expect(find.text('CASH IN HAND'), findsOneWidget);
 
-    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Sync')));
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Analytics')));
     await tester.pumpAndSettle();
-    expect(find.text('Export SQLite Database (.db)'), findsOneWidget);
+    expect(find.text('Income vs Spending'), findsOneWidget);
+    expect(find.text('Spending by Category'), findsOneWidget);
+    await tester.tap(find.text('Monthly'));
+    await tester.pumpAndSettle();
+    expect(find.text('Select Month'), findsOneWidget);
+    await tester.tap(find.text('All Time'));
+    await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(
-      find.text('Dark Mode'),
-      200,
-      scrollable: find.byType(Scrollable).last,
-    );
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('More')));
+    await tester.pumpAndSettle();
+    expect(find.text('Save Backup'), findsOneWidget);
+
     await tester.ensureVisible(find.text('Dark Mode'));
     await tester.pumpAndSettle();
-    expect(find.text('Dark Mode'), findsOneWidget);
     await tester.tap(find.text('Dark Mode'));
     await tester.pumpAndSettle();
     expect(ledger.settings.isDarkTheme, isTrue);
+
+    // Open Categories manager in More tab and delete a built-in category ('Education')
+    await tester.ensureVisible(find.text('Categories'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Categories'));
+    await tester.pumpAndSettle();
+    expect(find.text('Food'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Education'),
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(find.text('Education'), findsOneWidget);
+    await tester.tap(find.byTooltip('Delete Education'));
+    await tester.pumpAndSettle();
+    expect(ledger.categories.contains('Education'), isFalse);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    // Edit Starting Bank Balance via More tab dialog
+    await tester.ensureVisible(find.text('Starting Bank Balance'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Starting Bank Balance'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '12000');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(ledger.settings.initialBalance, 12000.0);
+    expect(ledger.accountBalance, 11250.0);
+
+    // Return to History and delete the entry cleanly
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('History')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Coffee & Lunch').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Delete entry'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(ledger.getLedger(source: 'All'), isEmpty);
+    expect(ledger.accountBalance, 12000.0);
   });
 }

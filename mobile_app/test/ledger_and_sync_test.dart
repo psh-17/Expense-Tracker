@@ -161,4 +161,144 @@ S.No,Date,Amount (₹),Credit/Debit,Purpose,Type of Payment,Category,Previous Ba
     expect(ledger.getLedger(source: 'All').length, 1);
     expect(ledger.accountBalance, 7500.0);
   });
+
+  test('Analytics calculates monthly trends, category shares, and wallet totals', () async {
+    await ledger.addTransaction(
+      const TransactionItem(
+        transactionDate: '2026-10-05',
+        amount: 3000.0,
+        transactionType: AppConstants.typeCredit,
+        purpose: 'Salary',
+        paymentType: AppConstants.paymentPersonal,
+        category: 'Salary & Income',
+        source: AppConstants.sourceAccount,
+      ),
+    );
+    await ledger.addTransaction(
+      const TransactionItem(
+        transactionDate: '2026-10-12',
+        amount: 600.0,
+        transactionType: AppConstants.typeDebit,
+        purpose: 'Groceries',
+        paymentType: AppConstants.paymentFamily,
+        category: 'Groceries',
+        source: AppConstants.sourceAccount,
+      ),
+    );
+    await ledger.addTransaction(
+      const TransactionItem(
+        transactionDate: '2026-11-02',
+        amount: 400.0,
+        transactionType: AppConstants.typeDebit,
+        purpose: 'Cash Coffee',
+        paymentType: AppConstants.paymentPersonal,
+        category: 'Food',
+        source: AppConstants.sourceCash,
+      ),
+    );
+
+    final all = ledger.getAnalytics();
+    expect(all.totalIncome, 3000.0);
+    expect(all.totalSpent, 1000.0);
+    expect(all.netSaved, 2000.0);
+    expect(all.categories.first.name, 'Groceries');
+    expect(all.categories.first.percentage, 60.0);
+    expect(all.monthlySeries.length, 2);
+    expect(all.bankSpent, 600.0);
+    expect(all.cashSpent, 400.0);
+
+    final novOnly = ledger.getAnalytics(periodMode: 'monthly', periodValue: '2026-11');
+    expect(novOnly.totalSpent, 400.0);
+    expect(novOnly.totalIncome, 0.0);
+
+    final octHistory = ledger.filterTransactions(monthKey: '2026-10');
+    expect(octHistory.length, 2);
+
+    final singleDayHistory = ledger.filterTransactions(
+      fromDate: '2026-10-12',
+      toDate: '2026-10-12',
+    );
+    expect(singleDayHistory.length, 1);
+    expect(singleDayHistory.first.purpose, 'Groceries');
+  });
+
+  test('Only the 6 built-in categories are seeded and every category can be deleted', () async {
+    expect(
+      ledger.categories,
+      equals([
+        'Food',
+        'Entertainment',
+        'Transport',
+        'Utilities',
+        'Healthcare',
+        'Education',
+      ]),
+    );
+
+    await ledger.addTransaction(
+      const TransactionItem(
+        transactionDate: '2026-11-15',
+        amount: 250.0,
+        transactionType: AppConstants.typeDebit,
+        purpose: 'Lunch',
+        paymentType: AppConstants.paymentPersonal,
+        category: 'Food',
+      ),
+    );
+
+    // Delete built-in category 'Food' -> succeeds and reassigns transaction to Uncategorized
+    final deletedFood = await ledger.deleteCategory('Food');
+    expect(deletedFood, isTrue);
+    expect(ledger.categories.contains('Food'), isFalse);
+    expect(ledger.getLedger().first.category, AppConstants.fallbackDeletedCategory);
+
+    // Reopen database -> deleted built-in category stays deleted (not re-seeded)
+    await dbHelper.close();
+    final reopenedHelper = DatabaseHelper(
+      dbFactory: databaseFactoryFfi,
+      overrideDbPath: p.join(tempDir.path, 'expense_tracker.db'),
+    );
+    final reopenedLedger = LedgerService(reopenedHelper);
+    await reopenedLedger.initialize();
+    expect(reopenedLedger.categories.contains('Food'), isFalse);
+
+    // Delete every remaining category cleanly
+    for (final cat in List<String>.from(reopenedLedger.categories)) {
+      expect(await reopenedLedger.deleteCategory(cat), isTrue);
+    }
+    expect(reopenedLedger.categories, isEmpty);
+    await reopenedHelper.close();
+  });
+
+  test('SmartCategorizer avoids false substring matches, learns custom categories, and respects deletions',
+      () async {
+    // 1. Word-boundary accuracy: 'Business' must not match 'bus', 'Dinner' matches 'Food'
+    final bizDinner = ledger.suggestCategorization('Business Dinner');
+    expect(bizDinner?.category, 'Food');
+
+    // 'Cable' must not match 'cab', 'Facebook' must not match 'book'
+    expect(ledger.suggestCategorization('Cable Service'), isNull);
+    expect(ledger.suggestCategorization('Facebook Ads'), isNull);
+
+    // 2. Learns from past user transactions including custom categories
+    await ledger.addCategory('Fitness');
+    await ledger.addTransaction(
+      const TransactionItem(
+        transactionDate: '2026-11-20',
+        amount: 1500.0,
+        transactionType: AppConstants.typeDebit,
+        purpose: 'Cultfit Gym',
+        paymentType: AppConstants.paymentPersonal,
+        category: 'Fitness',
+      ),
+    );
+    final learnedExact = ledger.suggestCategorization('Cultfit Gym');
+    expect(learnedExact?.category, 'Fitness');
+    final learnedToken = ledger.suggestCategorization('Monthly Gym Renewal');
+    expect(learnedToken?.category, 'Fitness');
+
+    // 3. Respects deleted categories (never suggests a deleted category)
+    await ledger.deleteCategory('Transport');
+    expect(ledger.suggestCategorization('Uber Ride'), isNull);
+  });
 }

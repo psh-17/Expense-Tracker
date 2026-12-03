@@ -4,10 +4,11 @@ import '../config/app_constants.dart';
 import '../services/ledger_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/prompt_dialogs.dart';
 import '../widgets/transaction_tile.dart';
 import 'transaction_form_sheet.dart';
 
-/// Dedicated Cash Wallet screen matching the desktop CashView ledger.
+/// Simple Cash Wallet screen with 1-tap cash spend/add buttons and running cash balance.
 class CashWalletScreen extends StatelessWidget {
   const CashWalletScreen({
     super.key,
@@ -17,38 +18,12 @@ class CashWalletScreen extends StatelessWidget {
   final LedgerService ledgerService;
 
   Future<void> _editCashInitial(BuildContext context) async {
-    final ctrl = TextEditingController(
-      text: ledgerService.settings.cashInitialBalance.toStringAsFixed(2),
+    final saved = await AmountPromptDialog.show(
+      context,
+      title: 'Starting Cash Balance',
+      initialValue: ledgerService.settings.cashInitialBalance,
+      currencySymbol: ledgerService.settings.currency,
     );
-    final saved = await showDialog<double>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Update Starting Cash Balance'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: 'Cash Initial Balance',
-            prefixText: '${ledgerService.settings.currency} ',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final val = double.tryParse(ctrl.text.replaceAll(',', '').trim());
-              if (val != null) Navigator.pop(ctx, val);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    ctrl.dispose();
     if (saved != null) {
       await ledgerService.updateCashInitialBalance(saved);
     }
@@ -59,17 +34,14 @@ class CashWalletScreen extends StatelessWidget {
     final summary = ledgerService.getSummary(source: AppConstants.sourceCash);
     final cashTxs = ledgerService.getLedger(source: AppConstants.sourceCash).reversed.toList();
     final currency = summary.currency;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final creditColor = isDark ? AppTheme.creditGreenLight : AppTheme.creditGreen;
-    final debitColor = isDark ? AppTheme.debitRedLight : AppTheme.debitRed;
 
     return RefreshIndicator(
       onRefresh: ledgerService.refresh,
       child: ListView(
-        padding: const EdgeInsets.only(bottom: 92),
+        padding: const EdgeInsets.only(bottom: 88),
         children: [
           Container(
-            margin: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+            margin: const EdgeInsets.fromLTRB(12, 12, 12, 10),
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
@@ -113,69 +85,82 @@ class CashWalletScreen extends StatelessWidget {
                         fontWeight: FontWeight.w800,
                       ),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _CashStatPill(
-                        label: 'Cash In',
-                        value: AppFormatters.formatCurrency(summary.totalCredits, symbol: currency),
-                        valueColor: const Color(0xFFBBF7D0),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _CashStatPill(
-                        label: 'Cash Out',
-                        value: AppFormatters.formatCurrency(summary.totalDebits, symbol: currency),
-                        valueColor: const Color(0xFFFECACA),
-                      ),
-                    ),
-                  ],
+                const SizedBox(height: 10),
+                Text(
+                  'In ${AppFormatters.formatCurrency(summary.totalCredits, symbol: currency)}  •  Out ${AppFormatters.formatCurrency(summary.totalDebits, symbol: currency)}',
+                  style: const TextStyle(color: Color(0xFFFEF3C7), fontWeight: FontWeight.w600),
                 ),
               ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 12, 4),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    'Cash Ledger (${cashTxs.length})',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
+                  child: FilledButton.icon(
+                    onPressed: () => TransactionFormSheet.show(
+                      context,
+                      ledgerService: ledgerService,
+                      initialSource: AppConstants.sourceCash,
+                      initialType: AppConstants.typeDebit,
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.debitRed,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: const Icon(Icons.remove_circle_outline),
+                    label: const Text('Spend Cash'),
                   ),
                 ),
-                Text(
-                  '+${AppFormatters.formatCurrency(summary.totalCredits, symbol: currency, decimals: 0)}  /  -${AppFormatters.formatCurrency(summary.totalDebits, symbol: currency, decimals: 0)}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: summary.totalCredits >= summary.totalDebits ? creditColor : debitColor,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () => TransactionFormSheet.show(
+                      context,
+                      ledgerService: ledgerService,
+                      initialSource: AppConstants.sourceCash,
+                      initialType: AppConstants.typeCredit,
+                    ),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.creditGreen,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: const Icon(Icons.add_circle_outline),
+                    label: const Text('Add Cash'),
                   ),
                 ),
               ],
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 12, 4),
+            child: Text(
+              'Cash History (${cashTxs.length})',
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+          ),
           if (cashTxs.isEmpty)
             Padding(
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.all(16),
               child: Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(24),
+                  padding: const EdgeInsets.all(22),
                   child: Column(
                     children: [
-                      const Icon(Icons.payments_outlined, size: 40),
+                      const Icon(Icons.payments_outlined, size: 38),
                       const SizedBox(height: 8),
                       Text(
-                        'No cash transactions yet',
+                        'No cash entries yet',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       const Text(
-                        'Tap + Add Cash below to log cash spending or cash withdrawals.',
+                        'Tap "Spend Cash" or "Add Cash" above to track physical cash.',
                         textAlign: TextAlign.center,
                       ),
                     ],
@@ -195,43 +180,6 @@ class CashWalletScreen extends StatelessWidget {
                 ),
               ),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CashStatPill extends StatelessWidget {
-  const _CashStatPill({
-    required this.label,
-    required this.value,
-    required this.valueColor,
-  });
-
-  final String label;
-  final String value;
-  final Color valueColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.2),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(color: Color(0xFFFEF3C7), fontSize: 11),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            value,
-            style: TextStyle(color: valueColor, fontWeight: FontWeight.w800, fontSize: 14),
-          ),
         ],
       ),
     );

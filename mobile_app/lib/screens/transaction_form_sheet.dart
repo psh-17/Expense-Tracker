@@ -5,25 +5,29 @@ import '../models/transaction_item.dart';
 import '../services/ledger_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/prompt_dialogs.dart';
 
-/// Modal bottom sheet for adding or editing a transaction.
+/// Streamlined modal sheet for logging or editing an expense/income entry in seconds.
 class TransactionFormSheet extends StatefulWidget {
   const TransactionFormSheet({
     super.key,
     required this.ledgerService,
     this.existing,
     this.initialSource,
+    this.initialType,
   });
 
   final LedgerService ledgerService;
   final TransactionItem? existing;
   final String? initialSource;
+  final String? initialType;
 
   static Future<bool?> show(
     BuildContext context, {
     required LedgerService ledgerService,
     TransactionItem? existing,
     String? initialSource,
+    String? initialType,
   }) {
     return showModalBottomSheet<bool>(
       context: context,
@@ -33,6 +37,7 @@ class TransactionFormSheet extends StatefulWidget {
         ledgerService: ledgerService,
         existing: existing,
         initialSource: initialSource,
+        initialType: initialType,
       ),
     );
   }
@@ -53,6 +58,7 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
   late String _category;
   late DateTime _selectedDate;
   bool _categoryTouched = false;
+  bool _showMoreOptions = false;
   bool _saving = false;
 
   bool get _isEditing => widget.existing != null;
@@ -64,10 +70,12 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
   void initState() {
     super.initState();
     final ex = widget.existing;
-    _txType = ex?.transactionType ?? AppConstants.typeDebit;
+    _txType = ex?.transactionType ?? widget.initialType ?? AppConstants.typeDebit;
     _source = ex?.source ?? widget.initialSource ?? AppConstants.sourceAccount;
     _paymentType = ex?.paymentType ?? AppConstants.paymentPersonal;
-    _category = ex?.category ?? AppConstants.defaultCategory;
+    final available = widget.ledgerService.categories;
+    _category = ex?.category ??
+        (available.isNotEmpty ? available.first : AppConstants.fallbackDeletedCategory);
     _selectedDate = ex != null
         ? (DateTime.tryParse(ex.transactionDate) ?? DateTime.now())
         : DateTime.now();
@@ -81,6 +89,7 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
         : widget.ledgerService.settings.initialBalance;
     _prevBalCtrl = TextEditingController(text: defaultStart.toStringAsFixed(2));
     _categoryTouched = _isEditing;
+    _showMoreOptions = _isEditing;
   }
 
   @override
@@ -93,15 +102,21 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
 
   void _onPurposeChanged(String value) {
     if (_categoryTouched) return;
-    final inferred = AppConstants.inferFromPurpose(value);
-    if (inferred != null) {
-      setState(() {
-        _paymentType = inferred.paymentType;
-        if (widget.ledgerService.categories.contains(inferred.category)) {
-          _category = inferred.category;
-        }
-      });
+    final inferred = widget.ledgerService.suggestCategorization(value);
+    if (inferred == null) return;
+    if (inferred.category == _category && inferred.paymentType == _paymentType) {
+      return;
     }
+    setState(() {
+      _paymentType = inferred.paymentType;
+      _category = inferred.category;
+    });
+  }
+
+  void _addQuickAmount(double delta) {
+    final current = double.tryParse(_amountCtrl.text.replaceAll(',', '').trim()) ?? 0.0;
+    final updated = current + delta;
+    _amountCtrl.text = updated.toStringAsFixed(updated % 1 == 0 ? 0 : 2);
   }
 
   Future<void> _pickDate() async {
@@ -117,51 +132,27 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
   }
 
   Future<void> _addNewCategoryDialog() async {
-    final ctrl = TextEditingController();
-    final created = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Category'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(
-            labelText: 'Category name',
-            hintText: 'e.g., Travel, Fitness',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final raw = ctrl.text.trim();
-              if (raw.isEmpty) return;
-              try {
-                final added = await widget.ledgerService.addCategory(raw);
-                if (ctx.mounted) Navigator.pop(ctx, added);
-              } catch (e) {
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    SnackBar(content: Text(e.toString())),
-                  );
-                }
-              }
-            },
-            child: const Text('Add'),
-          ),
-        ],
-      ),
+    final raw = await TextPromptDialog.show(
+      context,
+      title: 'New Category',
+      label: 'Category name',
+      hint: 'e.g., Travel, Fitness',
     );
-    ctrl.dispose();
-    if (created != null && mounted) {
-      setState(() {
-        _category = created;
-        _categoryTouched = true;
-      });
+    if (raw == null || !mounted) return;
+    try {
+      final created = await widget.ledgerService.addCategory(raw);
+      if (mounted) {
+        setState(() {
+          _category = created;
+          _categoryTouched = true;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
     }
   }
 
@@ -196,7 +187,7 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not save transaction: $e')),
+          SnackBar(content: Text('Could not save: $e')),
         );
       }
     } finally {
@@ -210,9 +201,9 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete Transaction'),
+        title: const Text('Delete Entry'),
         content: Text(
-          'Delete "${widget.existing!.purpose}" (${AppFormatters.formatCurrency(widget.existing!.amount)})?\nAll running balances will be recalculated.',
+          'Delete "${widget.existing!.purpose}" (${AppFormatters.formatCurrency(widget.existing!.amount)})?',
         ),
         actions: [
           TextButton(
@@ -233,16 +224,35 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
     }
   }
 
+  String _dateButtonLabel() {
+    final now = DateTime.now();
+    if (_selectedDate.year == now.year &&
+        _selectedDate.month == now.month &&
+        _selectedDate.day == now.day) {
+      return 'Today';
+    }
+    return AppFormatters.formatDisplayDate(AppFormatters.toIsoDate(_selectedDate));
+  }
+
   @override
   Widget build(BuildContext context) {
     final categories = widget.ledgerService.categories.toSet().toList();
-    if (!categories.contains(_category)) {
-      categories.add(_category);
+    if (categories.isEmpty) {
+      categories.add(AppConstants.fallbackDeletedCategory);
     }
+    if (!categories.contains(_category)) {
+      if (!_isEditing) {
+        _category = categories.first;
+      } else {
+        categories.add(_category);
+      }
+    }
+    final currency = widget.ledgerService.settings.currency;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final isExpense = _txType == AppConstants.typeDebit;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, bottomInset + 20),
+      padding: EdgeInsets.fromLTRB(16, 14, 16, bottomInset + 18),
       child: SingleChildScrollView(
         child: Form(
           key: _formKey,
@@ -254,7 +264,9 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
                 children: [
                   Expanded(
                     child: Text(
-                      _isEditing ? 'Edit Transaction' : 'Add Transaction',
+                      _isEditing
+                          ? 'Edit Entry'
+                          : (isExpense ? 'New Expense' : 'New Income'),
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
@@ -264,7 +276,7 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
                     IconButton(
                       onPressed: _saving ? null : _confirmDelete,
                       icon: const Icon(Icons.delete_outline, color: AppTheme.debitRed),
-                      tooltip: 'Delete transaction',
+                      tooltip: 'Delete entry',
                     ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
@@ -272,132 +284,111 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(
-                    value: AppConstants.typeDebit,
-                    label: Text('Debit (Expense)'),
-                    icon: Icon(Icons.arrow_upward_rounded),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: SegmentedButton<String>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(value: AppConstants.typeDebit, label: Text('Expense')),
+                        ButtonSegment(value: AppConstants.typeCredit, label: Text('Income')),
+                      ],
+                      selected: {_txType},
+                      onSelectionChanged: (val) => setState(() => _txType = val.first),
+                    ),
                   ),
-                  ButtonSegment(
-                    value: AppConstants.typeCredit,
-                    label: Text('Credit (Income)'),
-                    icon: Icon(Icons.arrow_downward_rounded),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SegmentedButton<String>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(value: AppConstants.sourceAccount, label: Text('Bank')),
+                        ButtonSegment(value: AppConstants.sourceCash, label: Text('Cash')),
+                      ],
+                      selected: {_source},
+                      onSelectionChanged: (val) {
+                        setState(() {
+                          _source = val.first;
+                          final start = _source == AppConstants.sourceCash
+                              ? widget.ledgerService.settings.cashInitialBalance
+                              : widget.ledgerService.settings.initialBalance;
+                          _prevBalCtrl.text = start.toStringAsFixed(2);
+                        });
+                      },
+                    ),
                   ),
                 ],
-                selected: {_txType},
-                onSelectionChanged: (val) => setState(() => _txType = val.first),
-              ),
-              const SizedBox(height: 12),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(
-                    value: AppConstants.sourceAccount,
-                    label: Text('Bank Account'),
-                    icon: Icon(Icons.account_balance_outlined),
-                  ),
-                  ButtonSegment(
-                    value: AppConstants.sourceCash,
-                    label: Text('Cash Wallet'),
-                    icon: Icon(Icons.payments_outlined),
-                  ),
-                ],
-                selected: {_source},
-                onSelectionChanged: (val) {
-                  setState(() {
-                    _source = val.first;
-                    final start = _source == AppConstants.sourceCash
-                        ? widget.ledgerService.settings.cashInitialBalance
-                        : widget.ledgerService.settings.initialBalance;
-                    _prevBalCtrl.text = start.toStringAsFixed(2);
-                  });
-                },
               ),
               const SizedBox(height: 14),
               TextFormField(
                 controller: _amountCtrl,
+                autofocus: !_isEditing,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
                 decoration: InputDecoration(
                   labelText: 'Amount',
-                  prefixText: '${widget.ledgerService.settings.currency} ',
-                  hintText: '0.00',
+                  prefixText: '$currency ',
+                  hintText: '0',
                 ),
                 validator: (val) {
                   final parsed = double.tryParse((val ?? '').replaceAll(',', '').trim());
                   if (parsed == null || parsed <= 0) {
-                    return 'Enter an amount greater than zero.';
+                    return 'Enter an amount greater than 0.';
                   }
                   return null;
                 },
               ),
+              if (!_isEditing) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  children: [50.0, 100.0, 500.0, 1000.0]
+                      .map(
+                        (amt) => ActionChip(
+                          label: Text('+$currency${amt.toInt()}'),
+                          onPressed: () => _addQuickAmount(amt),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ],
               const SizedBox(height: 12),
               TextFormField(
                 controller: _purposeCtrl,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: const InputDecoration(
-                  labelText: 'Purpose / Description',
-                  hintText: 'e.g., Blinkit groceries, Swiggy dinner, Salary',
+                  labelText: 'What is this for?',
+                  hintText: 'e.g., Groceries, Coffee, Electricity bill',
                 ),
                 onChanged: _onPurposeChanged,
                 validator: (val) {
                   if (val == null || val.trim().isEmpty) {
-                    return 'Please enter a purpose or description.';
+                    return 'Please enter a short description.';
                   }
                   return null;
                 },
               ),
-              if (_needsFirstInitialBalance) ...[
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _prevBalCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: 'Starting $_source Balance (First Entry)',
-                    prefixText: '${widget.ledgerService.settings.currency} ',
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              InkWell(
-                onTap: _pickDate,
-                borderRadius: BorderRadius.circular(12),
-                child: InputDecorator(
-                  decoration: const InputDecoration(
-                    labelText: 'Transaction Date',
-                    suffixIcon: Icon(Icons.calendar_today_outlined),
-                  ),
-                  child: Text(
-                    AppFormatters.formatDisplayDate(AppFormatters.toIsoDate(_selectedDate)),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Type of Payment',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: AppConstants.paymentTypes
-                    .map(
-                      (pt) => ChoiceChip(
-                        label: Text(pt),
-                        selected: _paymentType == pt,
-                        onSelected: (_) => setState(() => _paymentType = pt),
-                      ),
-                    )
-                    .toList(),
-              ),
               const SizedBox(height: 12),
               Row(
                 children: [
+                  ActionChip(
+                    avatar: const Icon(Icons.calendar_today_outlined, size: 16),
+                    label: Text(_dateButtonLabel()),
+                    onPressed: _pickDate,
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: DropdownButtonFormField<String>(
+                      key: ValueKey(_category),
                       initialValue: _category,
-                      decoration: const InputDecoration(labelText: 'Category'),
+                      isDense: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Category',
+                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      ),
                       items: categories
                           .map((c) => DropdownMenuItem(value: c, child: Text(c)))
                           .toList(),
@@ -411,21 +402,79 @@ class _TransactionFormSheetState extends State<TransactionFormSheet> {
                       },
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   IconButton.filledTonal(
                     onPressed: _addNewCategoryDialog,
                     icon: const Icon(Icons.add),
-                    tooltip: 'Create new category',
+                    tooltip: 'Add category',
                   ),
                 ],
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 8),
+              InkWell(
+                onTap: () => setState(() => _showMoreOptions = !_showMoreOptions),
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _showMoreOptions ? Icons.expand_less : Icons.expand_more,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'For: $_paymentType',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        _showMoreOptions ? 'Hide' : 'Change',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_showMoreOptions) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: AppConstants.paymentTypes
+                      .map(
+                        (pt) => ChoiceChip(
+                          label: Text(pt),
+                          selected: _paymentType == pt,
+                          onSelected: (_) => setState(() => _paymentType = pt),
+                        ),
+                      )
+                      .toList(),
+                ),
+                if (_needsFirstInitialBalance) ...[
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: _prevBalCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: 'Starting $_source Balance',
+                      prefixText: '$currency ',
+                    ),
+                  ),
+                ],
+              ],
+              const SizedBox(height: 16),
               FilledButton.icon(
                 onPressed: _saving ? null : _save,
                 icon: Icon(_isEditing ? Icons.save_outlined : Icons.check_circle_outline),
                 label: Text(_saving
                     ? 'Saving...'
-                    : (_isEditing ? 'Save Changes' : 'Save Transaction')),
+                    : (_isEditing ? 'Save Changes' : 'Save')),
                 style: FilledButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),

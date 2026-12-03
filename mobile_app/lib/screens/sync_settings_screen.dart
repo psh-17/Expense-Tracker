@@ -1,15 +1,14 @@
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../config/app_constants.dart';
 import '../services/ledger_service.dart';
+import '../services/sync_export_helper.dart';
 import '../services/sync_export_service.dart';
 import '../utils/formatters.dart';
+import '../widgets/prompt_dialogs.dart';
 
-/// Backup, desktop sync (.db / .json / .csv), initial balances, categories, and theme settings.
+/// Clean, plain-English More / Settings & Backup screen.
 class SyncSettingsScreen extends StatefulWidget {
   const SyncSettingsScreen({
     super.key,
@@ -46,28 +45,34 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     }
   }
 
-  Future<void> _exportDb() async {
-    await _runAction(() async {
-      final file = await widget.syncService.createDatabaseBackupFile();
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path)],
-          text: 'Expense Tracker SQLite backup (.db)',
-        ),
-      );
-      _showSnack('SQLite backup ready: ${file.uri.pathSegments.last}');
-    });
+  Future<void> _savePrimaryBackup() async {
+    if (widget.syncService.supportsSqliteBackup) {
+      await _runAction(() async {
+        final filename = await widget.syncService.exportAndShareDatabaseBackup();
+        _showSnack('Backup saved: $filename');
+      });
+    } else {
+      await _exportJson();
+    }
+  }
+
+  Future<void> _restorePrimaryBackup() async {
+    if (widget.syncService.supportsSqliteBackup) {
+      await _restoreDb();
+    } else {
+      await _importJson();
+    }
   }
 
   Future<void> _restoreDb() async {
     await _runAction(() async {
       final picked = await FilePicker.pickFile(
-        dialogTitle: 'Select Desktop/Mobile expense_tracker.db',
+        dialogTitle: 'Select expense_tracker.db backup',
         type: FileType.any,
       );
       if (picked == null || picked.path == null) return;
       if (!picked.path!.toLowerCase().endsWith('.db')) {
-        _showSnack('Please select a .db SQLite backup file.');
+        _showSnack('Please select a .db backup file.');
         return;
       }
 
@@ -75,9 +80,9 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Restore SQLite Database'),
+          title: const Text('Restore Backup'),
           content: const Text(
-            'This will replace your current mobile transactions and balances with the selected .db file. A safety .bak copy will be created first.',
+            'This replaces your current mobile data with the selected .db backup file.',
           ),
           actions: [
             TextButton(
@@ -94,39 +99,33 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
       if (confirmed != true) return;
 
       await widget.syncService.restoreDatabaseFromFile(picked.path!);
-      _showSnack('Database restored successfully.');
+      _showSnack('Backup restored successfully.');
     });
   }
 
   Future<void> _exportJson() async {
     await _runAction(() async {
-      final file = await widget.syncService.createJsonExportFile();
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path)],
-          text: 'Expense Tracker JSON sync file',
-        ),
-      );
-      _showSnack('JSON sync file ready.');
+      final filename = await widget.syncService.exportAndShareJson();
+      _showSnack('Backup saved: $filename');
     });
   }
 
   Future<void> _importJson() async {
     await _runAction(() async {
       final picked = await FilePicker.pickFile(
-        dialogTitle: 'Select JSON sync file',
+        dialogTitle: 'Select JSON backup file',
         type: FileType.custom,
         allowedExtensions: ['json'],
       );
-      if (picked == null || picked.path == null) return;
+      if (picked == null) return;
 
       if (!mounted) return;
       final replace = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Import JSON Sync'),
+          title: const Text('Import Backup'),
           content: const Text(
-            'Merge new transactions without duplicates, or replace all mobile data?',
+            'Add new entries without duplicates, or replace everything?',
           ),
           actions: [
             TextButton(
@@ -146,38 +145,32 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
       );
       if (replace == null) return;
 
-      final content = await File(picked.path!).readAsString();
+      final content = await readPickedPlatformFileAsString(picked);
       final res = await widget.syncService.importFromJsonString(
         content,
         replaceExisting: replace,
       );
-      _showSnack('Imported ${res.importedCount} transaction(s), skipped ${res.skippedCount}.');
+      _showSnack('Added ${res.importedCount} entry(ies), skipped ${res.skippedCount}.');
     });
   }
 
   Future<void> _exportCsv() async {
     await _runAction(() async {
-      final file = await widget.syncService.createCsvExportFile(source: 'All');
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path)],
-          text: 'Expense Tracker CSV ledger',
-        ),
-      );
-      _showSnack('CSV ledger exported.');
+      final filename = await widget.syncService.exportAndShareCsv(source: 'All');
+      _showSnack('Spreadsheet saved: $filename');
     });
   }
 
   Future<void> _importCsv() async {
     await _runAction(() async {
       final picked = await FilePicker.pickFile(
-        dialogTitle: 'Select Desktop/Mobile CSV file',
+        dialogTitle: 'Select CSV file',
         type: FileType.custom,
         allowedExtensions: ['csv'],
       );
-      if (picked == null || picked.path == null) return;
+      if (picked == null) return;
 
-      final content = await File(picked.path!).readAsString();
+      final content = await readPickedPlatformFileAsString(picked);
       final res = await widget.syncService.importFromCsvString(content);
       _showSnack('Imported ${res.importedCount} row(s), skipped ${res.skippedCount} duplicate(s).');
     });
@@ -187,204 +180,46 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
     final current = isCash
         ? widget.ledgerService.settings.cashInitialBalance
         : widget.ledgerService.settings.initialBalance;
-    final ctrl = TextEditingController(text: current.toStringAsFixed(2));
-    final value = await showDialog<double>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(isCash ? 'Cash Initial Balance' : 'Account Initial Balance'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          autofocus: true,
-          decoration: InputDecoration(
-            prefixText: '${widget.ledgerService.settings.currency} ',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final v = double.tryParse(ctrl.text.replaceAll(',', '').trim());
-              if (v != null) Navigator.pop(ctx, v);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+    final value = await AmountPromptDialog.show(
+      context,
+      title: isCash ? 'Starting Cash Balance' : 'Starting Bank Balance',
+      initialValue: current,
+      currencySymbol: widget.ledgerService.settings.currency,
     );
-    ctrl.dispose();
     if (value != null) {
       if (isCash) {
         await widget.ledgerService.updateCashInitialBalance(value);
       } else {
         await widget.ledgerService.updateInitialBalance(value);
       }
-      _showSnack('Initial balance updated.');
+      _showSnack('Starting balance updated.');
     }
   }
 
   Future<void> _manageCategories() async {
-    final ctrl = TextEditingController();
     await showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          return AlertDialog(
-            title: const Text('Manage Categories'),
-            content: SizedBox(
-              width: double.maxFinite,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: ctrl,
-                          textCapitalization: TextCapitalization.words,
-                          decoration: const InputDecoration(
-                            hintText: 'Add custom category',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () async {
-                          try {
-                            await widget.ledgerService.addCategory(ctrl.text);
-                            ctrl.clear();
-                            setDialogState(() {});
-                          } catch (e) {
-                            _showSnack(e.toString());
-                          }
-                        },
-                        child: const Text('Add'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Flexible(
-                    child: FutureBuilder(
-                      future: widget.ledgerService.db.getCategoryRecords(),
-                      builder: (_, snap) {
-                        final recs = snap.data ?? [];
-                        return ListView.builder(
-                          shrinkWrap: true,
-                          itemCount: recs.length,
-                          itemBuilder: (_, idx) {
-                            final r = recs[idx];
-                            return ListTile(
-                              dense: true,
-                              title: Text(r.name),
-                              subtitle: Text('${r.txCount} transaction(s)'),
-                              trailing: r.isDefault
-                                  ? const Chip(label: Text('Default'))
-                                  : IconButton(
-                                      icon: const Icon(Icons.delete_outline),
-                                      onPressed: () async {
-                                        await widget.ledgerService.deleteCategory(r.name);
-                                        setDialogState(() {});
-                                      },
-                                    ),
-                            );
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Done'),
-              ),
-            ],
-          );
-        },
+      builder: (_) => _ManageCategoriesDialog(
+        ledgerService: widget.ledgerService,
+        onError: _showSnack,
       ),
     );
-    ctrl.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final settings = widget.ledgerService.settings;
     final currency = settings.currency;
+    final hasSqlite = widget.syncService.supportsSqliteBackup;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 92),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
       children: [
         if (_busy) const LinearProgressIndicator(),
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
           child: Text(
-            'Desktop Sync & Backup (Offline-First)',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-          ),
-        ),
-        Card(
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.storage_outlined),
-                title: const Text('Export SQLite Database (.db)'),
-                subtitle: const Text('100% compatible with Windows Desktop Restore Backup'),
-                trailing: const Icon(Icons.share_outlined),
-                onTap: _exportDb,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.restore_outlined),
-                title: const Text('Import / Restore Database (.db)'),
-                subtitle: const Text('Load expense_tracker.db from your Windows PC'),
-                trailing: const Icon(Icons.folder_open_outlined),
-                onTap: _restoreDb,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.data_object_outlined),
-                title: const Text('Export JSON Sync File'),
-                subtitle: const Text('Share portable JSON snapshot with settings & entries'),
-                trailing: const Icon(Icons.share_outlined),
-                onTap: _exportJson,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.merge_type_outlined),
-                title: const Text('Import JSON Sync File'),
-                subtitle: const Text('Merge new entries without duplicates or replace all'),
-                trailing: const Icon(Icons.folder_open_outlined),
-                onTap: _importJson,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.table_chart_outlined),
-                title: const Text('Export Ledger as CSV'),
-                subtitle: const Text('Spreadsheet-ready UTF-8 CSV with running balances'),
-                trailing: const Icon(Icons.share_outlined),
-                onTap: _exportCsv,
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.upload_file_outlined),
-                title: const Text('Import CSV Ledger'),
-                subtitle: const Text('Import transactions exported from Windows Desktop'),
-                trailing: const Icon(Icons.folder_open_outlined),
-                onTap: _importCsv,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-          child: Text(
-            'Ledger Configuration & Appearance',
+            'General',
             style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
           ),
         ),
@@ -393,7 +228,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
             children: [
               ListTile(
                 leading: const Icon(Icons.account_balance_outlined),
-                title: const Text('Account Initial Balance'),
+                title: const Text('Starting Bank Balance'),
                 trailing: Text(
                   AppFormatters.formatCurrency(settings.initialBalance, symbol: currency),
                   style: const TextStyle(fontWeight: FontWeight.w700),
@@ -403,7 +238,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.payments_outlined),
-                title: const Text('Cash Wallet Initial Balance'),
+                title: const Text('Starting Cash Balance'),
                 trailing: Text(
                   AppFormatters.formatCurrency(settings.cashInitialBalance, symbol: currency),
                   style: const TextStyle(fontWeight: FontWeight.w700),
@@ -414,7 +249,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
               ListTile(
                 leading: const Icon(Icons.category_outlined),
                 title: const Text('Categories'),
-                subtitle: Text('${widget.ledgerService.categories.length} active categories'),
+                subtitle: Text('${widget.ledgerService.categories.length} categories'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _manageCategories,
               ),
@@ -424,10 +259,81 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                   settings.isDarkTheme ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
                 ),
                 title: const Text('Dark Mode'),
-                subtitle: Text(settings.isDarkTheme ? 'Dark theme active' : 'Light theme active'),
                 value: settings.isDarkTheme,
                 onChanged: (_) => widget.ledgerService.toggleTheme(),
               ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+          child: Text(
+            'Backup & Desktop Sync',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+          ),
+        ),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.backup_outlined),
+                title: const Text('Save Backup'),
+                subtitle: Text(
+                  hasSqlite
+                      ? 'Export .db file for Windows Desktop or safekeeping'
+                      : 'Download a portable .json backup',
+                ),
+                trailing: const Icon(Icons.share_outlined),
+                onTap: _savePrimaryBackup,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.restore_outlined),
+                title: const Text('Restore Backup'),
+                subtitle: Text(
+                  hasSqlite
+                      ? 'Load a .db backup from your Windows PC'
+                      : 'Import or merge a .json backup file',
+                ),
+                trailing: const Icon(Icons.folder_open_outlined),
+                onTap: _restorePrimaryBackup,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.table_chart_outlined),
+                title: const Text('Export Spreadsheet (CSV)'),
+                subtitle: const Text('Open in Excel or Google Sheets'),
+                trailing: const Icon(Icons.download_outlined),
+                onTap: _exportCsv,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.upload_file_outlined),
+                title: const Text('Import CSV'),
+                subtitle: const Text('Merge rows exported from Desktop'),
+                trailing: const Icon(Icons.folder_open_outlined),
+                onTap: _importCsv,
+              ),
+              if (hasSqlite) ...[
+                const Divider(height: 1),
+                ExpansionTile(
+                  leading: const Icon(Icons.data_object_outlined),
+                  title: const Text('JSON Sync Options'),
+                  children: [
+                    ListTile(
+                      title: const Text('Export JSON Snapshot'),
+                      trailing: const Icon(Icons.share_outlined),
+                      onTap: _exportJson,
+                    ),
+                    ListTile(
+                      title: const Text('Import / Merge JSON'),
+                      trailing: const Icon(Icons.folder_open_outlined),
+                      onTap: _importJson,
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -439,9 +345,9 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
               children: [
                 Image.asset(
                   'assets/icon.png',
-                  width: 40,
-                  height: 40,
-                  errorBuilder: (_, _, _) => const Icon(Icons.account_balance_wallet, size: 36),
+                  width: 38,
+                  height: 38,
+                  errorBuilder: (_, _, _) => const Icon(Icons.account_balance_wallet, size: 34),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -455,7 +361,7 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
                             ),
                       ),
                       Text(
-                        'Mobile Companion v${AppConstants.appVersion} • Offline SQLite',
+                        'v${AppConstants.appVersion} • ${hasSqlite ? "Offline SQLite" : "Browser Storage"}',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
@@ -464,6 +370,113 @@ class _SyncSettingsScreenState extends State<SyncSettingsScreen> {
               ],
             ),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ManageCategoriesDialog extends StatefulWidget {
+  const _ManageCategoriesDialog({
+    required this.ledgerService,
+    required this.onError,
+  });
+
+  final LedgerService ledgerService;
+  final void Function(String message) onError;
+
+  @override
+  State<_ManageCategoriesDialog> createState() => _ManageCategoriesDialogState();
+}
+
+class _ManageCategoriesDialogState extends State<_ManageCategoriesDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Categories'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _ctrl,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      hintText: 'New category name',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () async {
+                    try {
+                      await widget.ledgerService.addCategory(_ctrl.text);
+                      _ctrl.clear();
+                      if (mounted) setState(() {});
+                    } catch (e) {
+                      widget.onError(e.toString());
+                    }
+                  },
+                  child: const Text('Add'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Flexible(
+              child: FutureBuilder(
+                future: widget.ledgerService.db.getCategoryRecords(),
+                builder: (_, snap) {
+                  final recs = snap.data ?? [];
+                  if (snap.connectionState == ConnectionState.done && recs.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Text('No categories available. Add one above.'),
+                    );
+                  }
+                  return ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: recs.length,
+                    itemBuilder: (_, idx) {
+                      final r = recs[idx];
+                      return ListTile(
+                        dense: true,
+                        title: Text(r.name),
+                        subtitle: Text(
+                          '${r.txCount} entries${r.isDefault ? " • Built-in" : ""}',
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline),
+                          tooltip: 'Delete ${r.name}',
+                          onPressed: () async {
+                            await widget.ledgerService.deleteCategory(r.name);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Done'),
         ),
       ],
     );
