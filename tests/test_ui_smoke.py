@@ -431,6 +431,38 @@ class TestUISmoke(unittest.TestCase):
                 app_main.set_windows_app_user_model_id()
                 mock_appid.assert_not_called()
 
+    def test_win32_taskbar_icon_binding_sets_64bit_types_and_class_icons(self):
+        import ctypes
+        from ctypes import wintypes
+        from expense_tracker.utils.icon_generator import apply_win32_window_icons
+
+        if sys.platform != "win32":
+            return
+
+        user32 = ctypes.windll.user32
+        # Offscreen Qt window ID is not a real Win32 HWND; IsWindow guard must return False cleanly
+        self.assertFalse(apply_win32_window_icons(0))
+
+        # Create a real hidden native Win32 window to verify WM_SETICON + GCLP_HICON binding
+        hwnd = user32.CreateWindowExW(0, "STATIC", "IconTest", 0, 0, 0, 10, 10, 0, 0, 0, None)
+        self.assertTrue(hwnd)
+        try:
+            self.assertTrue(apply_win32_window_icons(hwnd))
+            self.assertIs(user32.LoadImageW.restype, wintypes.HANDLE)
+            WM_GETICON = 0x007F
+            big = user32.SendMessageW(hwnd, WM_GETICON, 1, 0)
+            small = user32.SendMessageW(hwnd, WM_GETICON, 0, 0)
+            self.assertTrue(big)
+            self.assertTrue(small)
+            get_class_long = getattr(user32, "GetClassLongPtrW", None) or getattr(user32, "GetClassLongW", None)
+            if get_class_long is not None:
+                get_class_long.argtypes = [wintypes.HWND, ctypes.c_int]
+                get_class_long.restype = ctypes.c_size_t
+                self.assertEqual(get_class_long(hwnd, -14), big)
+                self.assertEqual(get_class_long(hwnd, -34), small)
+        finally:
+            user32.DestroyWindow(hwnd)
+
     def test_transactions_sort_by_amount_compact_and_visible_name(self):
         self.service.add_transaction(Transaction(
             transaction_date="2026-11-05", amount=1800.0, transaction_type="Credit",
