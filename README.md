@@ -1,125 +1,170 @@
-# Personal & Family Expense Tracker
+# Personal Expense Tracker – Mobile Application
 
-A modern, offline-first Windows desktop financial management application built with **Python**, **PySide6 (Qt)**, **SQLite**, **Matplotlib**, **OpenPyXL**, and **ReportLab**.
+A Flutter-based, offline-first personal expense tracking application designed to manage daily finances, track transactions, monitor cash and account balances, and synchronize financial data with the Windows Desktop Expense Tracker.
 
----
+The application uses a local SQLite database, allowing users to manage their expenses without requiring an internet connection.
 
-## 🌟 Key Features
+## Features
 
-### 1. Dynamic Running Balance Engine
-- **Accurate Mathematical Ledger**: Prevents stale calculation bugs by deriving Previous Balance and Net Balance dynamically from chronologically ordered transactions (`transaction_date ASC, created_at ASC, transaction_id ASC`).
-- **Formulas**:
-  - First Transaction: $\text{Previous Balance} = \text{Initial Balance}$
-  - Subsequent Transactions: $\text{Previous Balance} = \text{Previous Transaction Net Balance}$
-  - **Credit**: $\text{Net Balance} = \text{Previous Balance} + \text{Amount}$
-  - **Debit**: $\text{Net Balance} = \text{Previous Balance} - \text{Amount}$
-- **Automatic Recalculation**: Any change (adding, updating, deleting a transaction, or modifying the initial balance) instantly ripples through and updates all downstream balances.
+### 1. Dashboard
+- Overview of financial activities.
+- Quick access to transaction information.
+- Summary of account and cash balances.
 
-### 2. Modern Financial Dashboard
-- **6 Key Financial KPI Cards**:
-  1. **Initial Balance** (Configurable starting capital, default: ₹10,580.00)
-  2. **Total Credits** (Total recorded income highlighted in emerald green)
-  3. **Total Debits** (Total recorded expenses highlighted in crimson red)
-  4. **Current Net Balance** (Prominently displayed running standing)
-  5. **Total Personal Expenses** (Debits categorized under Personal)
-  6. **Total Family Expenses** (Debits categorized under Family)
-- **Quick Action Bar**: One-click shortcuts for adding transactions, viewing the ledger, and opening analytics.
-- **Recent Transactions Ledger**: Displays latest activity with conditional color coding and running balances.
+### 2. Transaction Management
+- Add and manage financial transactions.
+- View transaction history.
+- Organize and track transactions using categories.
 
-### 3. Comprehensive Transaction History & Ledger
-- **9-Column Table View**:
-  1. `S.No` (Chronological sequence number)
-  2. `Date` (Formatted as `DD Mon YYYY`)
-  3. `Amount` (Conditional green for credits, red for debits with ₹ currency)
-  4. `Credit / Debit` (Distinct status badge)
-  5. `Purpose` (Description text)
-  6. `Personal / Family` (Category tag)
-  7. `Previous Balance`
-  8. `Net Balance` (Green if positive, red if negative)
-  9. `Actions` (In-place **Edit** and **Delete** buttons)
-- **Advanced Filters & Sorting**:
-  - Real-time search by purpose or keyword.
-  - Credit/Debit type filter.
-  - Personal/Family category filter.
-  - Optional Date-range filter (From Date to To Date).
-  - Sort by date (Newest First or Oldest First).
-  - Configurable pagination (25, 50, 100, All).
-- **Safety First**: Confirmation prompt before deleting any transaction.
+### 3. Cash Management
+- Dedicated cash wallet management.
+- Track cash balances and related transactions.
 
-### 4. Interactive Financial Analytics (Matplotlib)
-- **Monthly Income vs Expenses**: Grouped bar charts comparing monthly earnings and expenditures.
-- **Personal vs Family Expenses**: Donut chart visualizing expenditure share with exact percentages and ₹ values.
-- **Current Balance Trend**: Trajectory line graph mapping running balance growth over time.
-- **Monthly Expense Trends & Credit Trends**: Area line charts highlighting spending patterns.
-- **Date-Range Filtering**: Analyze custom financial periods with real-time summary statistics.
+### 4. Local Database Management
+- SQLite-based local database.
+- Offline-first architecture.
+- Persistent storage of financial information.
+- Independent database on each device.
 
-### 5. Multi-Format Export & Safe Backup
-- **Excel Export (.xlsx)**:
-  - Generates full ledger with **dynamic Excel formulas** for running balances:
-    - `=IF(D8="Credit", G8+C8, G8-C8)`
-  - Preserves conditional formatting (green fills for credits, red fills for debits, color highlights for net balance).
-  - Top summary KPI cards and double-bottom border total row.
-- **PDF Report (.pdf)**:
-  - High-resolution Landscape A4 ReportLab layout.
-  - Application branding, generated timestamp, summary metric cards, zebra-striped ledger table, and dynamic "Page X of Y" canvas numbering.
-- **CSV Export (.csv)**:
-  - Clean UTF-8 CSV with BOM for universal spreadsheet compatibility.
-- **Database Backup & Restore**:
-  - Online SQLite backup API (`sqlite3.backup()`).
-  - Safe restoration with pre-restore backup safeguards and schema validation.
+### 5. Data Synchronization
+Supports manual data exchange with the Windows Desktop Expense Tracker through compatible export and import formats.
 
-### 6. Desktop UI & Design Aesthetics
-- **Theme Support**: Seamless toggle between clean Light Theme and modern Dark Mode.
-- **Indian Rupee Formatting**: Native Indian numbering system formatting (`₹10,580.00`, `₹1,00,000.00`).
-- **Global Keyboard Shortcuts**:
-  - `Ctrl + D`: Navigate to Dashboard
-  - `Ctrl + T`: Navigate to Transactions Ledger
-  - `Ctrl + N`: Open Add Transaction form
-  - `Ctrl + A`: Open Analytics
-  - `Ctrl + ,`: Open Settings
-  - `F5`: Refresh data across all views
-- **Persistent Storage**: SQLite database stored in `%APPDATA%\ExpenseTracker\PersonalExpenseTracker\expense_tracker.db`, ensuring user data is never lost across app updates or reboots.
+**Full Database Synchronization (.db)**
 
----
+- Export the complete SQLite database from mobile.
+- Import or restore a desktop database into mobile.
+- Preserve account information, cash balances, initial balances, categories, settings, and transactions.
+- Flush SQLite WAL changes before exporting a standalone database file.
 
-## 🛠️ Technology Stack
+**Incremental Synchronization (.csv)**
+
+- Export transaction history as CSV.
+- Import CSV ledgers.
+- Automatically skip duplicate transaction rows during CSV import.
+- Exchange transaction data between desktop and mobile.
+
+**Important:** Restoring a complete `.db` file replaces the receiving device's existing database. Use database restoration when transferring a complete snapshot rather than independently maintaining changes on both devices.
+
+## Technology Stack
 
 | Component | Technology |
 |---|---|
-| Programming Language | Python 3 |
-| GUI Framework | PySide6 (Qt 6.12) |
-| Database Engine | SQLite 3 (WAL mode) |
-| Data Visualization | Matplotlib (`FigureCanvasQTAgg`) |
-| Excel Generation | OpenPyXL |
-| PDF Reporting | ReportLab |
-| Executable Bundler | PyInstaller |
+| Frontend | Flutter |
+| Programming Language | Dart |
+| Database | SQLite |
+| Database Access | Dart SQLite packages |
+| Data Exchange | CSV, SQLite Database |
+| UI | Material Design |
+| Platforms | Android, iOS |
 
----
+## Project Structure
 
-## 🚀 Running from Source
-
-```bash
-# 1. Install dependencies
-pip install PySide6 openpyxl reportlab matplotlib pyinstaller
-
-# 2. Run application
-python main.py
-
-# 3. Run automated test suite
-python -m unittest discover tests
+```text
+mobile_app/
+│
+├── android/               # Android platform configuration
+├── ios/                   # iOS platform configuration
+├── assets/                # Application assets
+│
+├── lib/
+│   ├── config/            # Application configuration
+│   ├── data/              # Database helper
+│   ├── models/            # Data models
+│   ├── screens/           # Application screens
+│   ├── services/          # Business logic and sync services
+│   ├── theme/             # Application theme
+│   ├── utils/             # Utility functions
+│   ├── widgets/           # Reusable UI components
+│   └── main.dart          # Application entry point
+│
+├── test/                  # Application tests
+│
+├── pubspec.yaml           # Dependencies and configuration
+├── pubspec.lock           # Dependency lock file
+└── README.md
 ```
 
----
+## Getting Started
 
-## 📦 Building Standalone Executable (.exe)
+### Prerequisites
+
+- Flutter SDK
+- Dart SDK (included with Flutter)
+- Android Studio or Visual Studio Code
+- Android Emulator or a physical Android device
+
+### Installation
+
+**1. Clone the repository**
 
 ```bash
-python build_exe.py
+git clone https://github.com/psh-17/Expense-Tracker.git
 ```
-The standalone executable will be generated at:
-`dist\PersonalExpenseTracker\PersonalExpenseTracker.exe`
 
-=======
-# Expense-Tracker
-Personal &amp; Family Expense Tracker for Windows: dynamic running-balance ledger, Account &amp; Cash Wallet tracking, Excel/CSV bank statement import, charts, backups, and standalone .exe packaging.
+**2. Switch to the mobile application branch**
 
+```bash
+git switch mobile-app
+```
+
+**3. Navigate to the Flutter project**
+
+```bash
+cd mobile_app
+```
+
+**4. Install dependencies**
+
+```bash
+flutter pub get
+```
+
+**5. Run the application**
+
+```bash
+flutter run
+```
+
+## Running Tests
+
+Execute the Flutter test suite:
+
+```bash
+flutter test
+```
+
+## Building the Application
+
+To generate a release APK:
+
+```bash
+flutter build apk --release
+```
+
+The generated APK can be found at:
+
+```text
+build/app/outputs/flutter-apk/app-release.apk
+```
+
+## Desktop Application Compatibility
+
+This mobile application is designed to work alongside the Windows Desktop Expense Tracker.
+
+Both applications:
+- Operate independently.
+- Maintain their own local SQLite databases.
+- Follow a compatible database schema.
+- Support manual data exchange through backup and import/export functionality.
+
+There is currently no automatic network-based synchronization between the applications.
+
+## Repository
+
+**GitHub:** https://github.com/psh-17/Expense-Tracker
+
+**Branch:** `mobile-app`
+
+## License
+
+This project is maintained as a personal expense management application.
