@@ -5,7 +5,7 @@ status bar, theme switching, and global keyboard shortcuts.
 
 from typing import Dict
 
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QTimer
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -69,7 +69,9 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         if not self._win32_icon_applied:
             self._win32_icon_applied = True
-            apply_win32_window_icons(int(self.winId()))
+            hwnd = int(self.winId())
+            apply_win32_window_icons(hwnd)
+            QTimer.singleShot(0, lambda h=hwnd: apply_win32_window_icons(h))
 
     def _init_ui(self):
         central_widget = QWidget()

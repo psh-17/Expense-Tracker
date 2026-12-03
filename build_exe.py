@@ -78,6 +78,13 @@ def build():
         exe_path = DIST_DIR / "PersonalExpenseTracker" / "PersonalExpenseTracker.exe"
 
     if exe_path.exists():
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                # Notify Windows Explorer/Taskbar to refresh cached executable icons
+                ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x0000, None, None)
+            except Exception:
+                pass
         print(f"\n✅ Standalone Windows Application built successfully!")
         print(f"📁 Output Location: {exe_path}")
         print(f"📊 Size: {exe_path.stat().st_size / (1024 * 1024):.2f} MB")

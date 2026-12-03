@@ -108,11 +108,25 @@ def build_app_qicon():
     if icon.isNull() and sys.platform == "win32" and getattr(sys, "frozen", False):
         try:
             import ctypes
+            from ctypes import wintypes
             from PySide6.QtGui import QImage
 
-            h_large = ctypes.c_void_p()
-            h_small = ctypes.c_void_p()
-            extracted = ctypes.windll.shell32.ExtractIconExW(
+            shell32 = ctypes.windll.shell32
+            user32 = ctypes.windll.user32
+            shell32.ExtractIconExW.argtypes = [
+                wintypes.LPCWSTR,
+                ctypes.c_int,
+                ctypes.POINTER(wintypes.HANDLE),
+                ctypes.POINTER(wintypes.HANDLE),
+                wintypes.UINT,
+            ]
+            shell32.ExtractIconExW.restype = wintypes.UINT
+            user32.DestroyIcon.argtypes = [wintypes.HICON]
+            user32.DestroyIcon.restype = wintypes.BOOL
+
+            h_large = wintypes.HANDLE()
+            h_small = wintypes.HANDLE()
+            extracted = shell32.ExtractIconExW(
                 sys.executable, 0, ctypes.byref(h_large), ctypes.byref(h_small), 1
             )
             if extracted > 0:
@@ -123,7 +137,7 @@ def build_app_qicon():
                             if not pixmap.isNull():
                                 icon.addPixmap(pixmap)
                         finally:
-                            ctypes.windll.user32.DestroyIcon(ctypes.c_void_p(h_icon))
+                            user32.DestroyIcon(h_icon)
         except Exception:
             pass
 
@@ -133,17 +147,46 @@ def build_app_qicon():
 def apply_win32_window_icons(hwnd: int) -> bool:
     """
     Explicitly bind native Windows ICON_SMALL and ICON_BIG handles via WM_SETICON
-    so the Windows Taskbar, Alt-Tab switcher, and title bar display the custom logo
-    even when running inside a standalone PyInstaller .exe on any machine.
+    and window class icons (GCLP_HICON / GCLP_HICONSM) so the Windows Taskbar,
+    Alt-Tab switcher, and title bar display the custom logo even when running
+    inside a standalone PyInstaller .exe on any machine.
     """
     if sys.platform != "win32" or not hwnd:
         return False
 
     try:
         import ctypes
+        from ctypes import wintypes
 
         user32 = ctypes.windll.user32
         shell32 = ctypes.windll.shell32
+
+        user32.IsWindow.argtypes = [wintypes.HWND]
+        user32.IsWindow.restype = wintypes.BOOL
+        if not user32.IsWindow(hwnd):
+            return False
+
+        user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+        user32.GetSystemMetrics.restype = ctypes.c_int
+        user32.LoadImageW.argtypes = [
+            wintypes.HINSTANCE,
+            wintypes.LPCWSTR,
+            wintypes.UINT,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.SendMessageW.restype = ctypes.c_ssize_t
+        shell32.ExtractIconExW.argtypes = [
+            wintypes.LPCWSTR,
+            ctypes.c_int,
+            ctypes.POINTER(wintypes.HANDLE),
+            ctypes.POINTER(wintypes.HANDLE),
+            wintypes.UINT,
+        ]
+        shell32.ExtractIconExW.restype = wintypes.UINT
 
         IMAGE_ICON = 1
         LR_LOADFROMFILE = 0x0010
@@ -154,6 +197,8 @@ def apply_win32_window_icons(hwnd: int) -> bool:
         SM_CYICON = 12
         SM_CXSMICON = 49
         SM_CYSMICON = 50
+        GCLP_HICON = -14
+        GCLP_HICONSM = -34
 
         h_small = 0
         h_big = 0
@@ -164,12 +209,12 @@ def apply_win32_window_icons(hwnd: int) -> bool:
             cy_big = user32.GetSystemMetrics(SM_CYICON) or 32
             cx_small = user32.GetSystemMetrics(SM_CXSMICON) or 16
             cy_small = user32.GetSystemMetrics(SM_CYSMICON) or 16
-            h_big = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, cx_big, cy_big, LR_LOADFROMFILE)
-            h_small = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, cx_small, cy_small, LR_LOADFROMFILE)
+            h_big = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, cx_big, cy_big, LR_LOADFROMFILE) or 0
+            h_small = user32.LoadImageW(None, str(ico_path), IMAGE_ICON, cx_small, cy_small, LR_LOADFROMFILE) or 0
 
         if not h_big and getattr(sys, "frozen", False):
-            large_ptr = ctypes.c_void_p()
-            small_ptr = ctypes.c_void_p()
+            large_ptr = wintypes.HANDLE()
+            small_ptr = wintypes.HANDLE()
             if shell32.ExtractIconExW(sys.executable, 0, ctypes.byref(large_ptr), ctypes.byref(small_ptr), 1) > 0:
                 h_big = large_ptr.value or 0
                 h_small = small_ptr.value or h_big
@@ -177,12 +222,21 @@ def apply_win32_window_icons(hwnd: int) -> bool:
         if not h_big and not h_small:
             return False
 
+        set_class_long = getattr(user32, "SetClassLongPtrW", None) or getattr(user32, "SetClassLongW", None)
+        if set_class_long is not None:
+            set_class_long.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+            set_class_long.restype = ctypes.c_size_t
+
         if h_big:
             _WIN32_ICON_HANDLES.append(h_big)
-            user32.SendMessageW(ctypes.c_void_p(hwnd), WM_SETICON, ICON_BIG, ctypes.c_void_p(h_big))
+            user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big)
+            if set_class_long is not None:
+                set_class_long(hwnd, GCLP_HICON, h_big)
         if h_small:
             _WIN32_ICON_HANDLES.append(h_small)
-            user32.SendMessageW(ctypes.c_void_p(hwnd), WM_SETICON, ICON_SMALL, ctypes.c_void_p(h_small))
+            user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_small)
+            if set_class_long is not None:
+                set_class_long(hwnd, GCLP_HICONSM, h_small)
         return True
     except Exception:
         return False
